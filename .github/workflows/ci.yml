@@ -1,7 +1,8 @@
 name: ci
 
-# Quick check on Linux x64. The other platforms (Windows and macOS), the NativeAOT smoke programs, packing and the protocol
-# conformance suite run on self-hosted test machines and report as commit statuses (`matrix/*`).
+# Quick check on Linux x64, plus the whole platform check on Linux arm64 (no self-hosted arm64 machine exists). The other platforms
+# (Windows and macOS), the NativeAOT smoke programs on them, packing and the protocol conformance suite run on self-hosted test
+# machines and report as commit statuses (`matrix/*`).
 on:
   push:
   pull_request:
@@ -35,3 +36,44 @@ jobs:
         run: dotnet build RecursiveAI.OneModelContext.slnx -c Release --no-restore
       - name: Test
         run: dotnet test --solution RecursiveAI.OneModelContext.slnx -c Release --no-build
+
+  build-linux-arm64:
+    # No self-hosted arm64 machine exists, so this platform stays on GitHub Actions.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Build output goes outside the checkout, as it does locally.
+      - name: Artifacts directory
+        shell: bash
+        run: echo "ArtifactsPath=$RUNNER_TEMP/artifacts" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore RecursiveAI.OneModelContext.slnx
+      - name: Build
+        run: dotnet build RecursiveAI.OneModelContext.slnx -c Release --no-restore
+      - name: Test
+        run: dotnet test --solution RecursiveAI.OneModelContext.slnx -c Release --no-build
+      - name: Pack
+        run: dotnet pack RecursiveAI.OneModelContext.slnx -c Release --no-build -o "${{ runner.temp }}/packages"
+      - name: Native AOT toolchain (Linux)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+      - name: Publish the AOT smoke program (IL and AOT warnings are errors)
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet publish tests/RecursiveAI.OneModelContext.AotSmoke -c Release -p:SmokeMode=aot -r linux-arm64 -o "$RUNNER_TEMP/smoke" 2>&1 | tee "$RUNNER_TEMP/aot-publish.log"
+          # Keep compiler and IL warnings fatal, without promoting native linker debug-info notices.
+          if grep -Ei 'warning[[:space:]]+(IL[0-9]+|AOT)' "$RUNNER_TEMP/aot-publish.log"; then
+            echo "IL or AOT warnings found during publish" >&2
+            exit 1
+          fi
+      - name: Run the AOT smoke program
+        shell: bash
+        run: |
+          exe="$RUNNER_TEMP/smoke/RecursiveAI.OneModelContext.AotSmoke"
+          [ -x "$exe" ] || exe="$exe.exe"
+          "$exe"
