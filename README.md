@@ -1,50 +1,66 @@
 # OneModelContext: a .NET SDK for the Model Context Protocol®
 
-**Status: 1.0.** The public API is stable and checked by package validation. Tasks, Skills and Server Cards follow experimental MCP extensions and are marked `[Experimental]` until those extensions are stable.
+**Build MCP servers and clients in .NET with one API for every published protocol
+revision (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 and the stateless
+2026-07-28), in a core package that depends on nothing beyond .NET and runs
+under NativeAOT.** It passes every protocol scenario of the MCP conformance
+suite, as server and as client, and brings OAuth 2.1 authorization with it, down to an
+embedded authorization server.
 
-OneModelContext is a clean-room .NET 10 library for MCP, the Model Context Protocol, on both sides: client and server. The core package
-(`RecursiveAI.OneModelContext`) depends on the .NET base class library only, and is trim- and NativeAOT-safe.
+A server answers old and new clients on one stdio stream or HTTP
+endpoint, and a client negotiates the revision per server, while your code
+is written once against the current semantics. Pick it when you publish
+with NativeAOT or trimming, talk to servers and clients of different
+revisions, or need authorization done in-process.
 
-## A server in ten lines
+[![NuGet](https://img.shields.io/nuget/v/RecursiveAI.OneModelContext)](https://www.nuget.org/packages/RecursiveAI.OneModelContext)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
+## A server and a client
 
 ```csharp
 using RecursiveAI.OneModelContext;
 
-await ModelContext.ServeAsync(new IndexTools(index));          // stdio
-// await ModelContext.ServeHttpAsync(new IndexTools(index));   // Streamable HTTP on 127.0.0.1:3001
+await ModelContext.ServeAsync(new WeatherTools());   // stdio; ServeHttpAsync serves Streamable HTTP
 
-public partial class IndexTools(SearchIndex index)
+public partial class WeatherTools
 {
-    /// <summary>Searches the index.</summary>
-    /// <param name="query">What to look for.</param>
-    /// <param name="limit">Most results to return.</param>
+    /// <summary>Gets the forecast for a city.</summary>
+    /// <param name="city">The city name.</param>
     [Tool(ReadOnly = true)]
-    public Task<string[]> Search(string query, int limit = 10) => index.SearchAsync(query, limit);
+    public string Forecast(string city) => $"Sunny in {city}, 22 °C";
 }
 ```
 
+A source generator writes each tool's JSON Schema 2020-12 from the
+signature and the doc comments, and an invoker that needs no reflection.
+Any MCP client can now call `forecast`. The client side, here against the
+reference filesystem server (which needs Node.js for `npx`):
+
 ```csharp
+using RecursiveAI.OneModelContext;
+
 await using var client = await ModelContext.ConnectAsync("npx -y @modelcontextprotocol/server-filesystem .");
 var tools = await client.ListToolsAsync();
 var result = await client.CallToolAsync("read_file", new { path = "README.md" });
 Console.WriteLine(result.Text);
 ```
 
-The object-argument call uses reflection and is not trim- or NativeAOT-safe. For AOT, pass source-generated serializer metadata instead:
+The object-argument call uses reflection and is not trim- or NativeAOT-safe.
+For AOT, pass your arguments record with its source-generated
+`JsonTypeInfo`: `client.CallToolAsync("read_file", new ReadFileArguments("README.md"), argumentsJsonTypeInfo)`.
+More in [`samples/`](samples/README.md), from a [complete indexed search
+server](samples/IndexedSearch) to a protected HTTP server.
 
-```csharp
-await using var client = await ModelContext.ConnectAsync("my-server");
-var result = await client.CallToolAsync("read_file", new ReadFileArguments("README.md"), argumentsJsonTypeInfo);
-Console.WriteLine(result.Text);
+## Install
+
+```sh
+dotnet add package RecursiveAI.OneModelContext
+dotnet new install RecursiveAI.OneModelContext.Templates   # optional: dotnet new onemodelcontext-server
 ```
 
-Here `ReadFileArguments` is your arguments record and `argumentsJsonTypeInfo` is its `JsonTypeInfo<ReadFileArguments>` from a
-source-generated `JsonSerializerContext` (with JSON property names matching the tool schema).
-
-The server example assumes your application supplies `SearchIndex` and `index`; see the complete [indexed search sample](samples/IndexedSearch).
-
-The generator writes each tool's JSON Schema 2020-12 from the signature and its doc comments, and an AOT-safe invoker. More in
-[`samples/`](samples/README.md).
+The namespace is `RecursiveAI.OneModelContext`. Target framework `net10.0`.
 
 ## What it does
 
@@ -66,8 +82,6 @@ The generator writes each tool's JSON Schema 2020-12 from the signature and its 
 - **Safe by default.** Every size, depth and time limit is a documented default on a public option ([limits](docs/http-limits.md)).
 - **A command line tool** (`onemodelcontext inspect | call | read | prompt | login | logout | proxy`) and `dotnet new` templates.
 
-Coming from the official C# SDK? See [the task map](docs/coming-from-the-official-sdk.md).
-
 ## Packages
 
 All packages share one version.
@@ -85,27 +99,15 @@ All packages share one version.
 
 Third-party licenses: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## Repository layout
+## Where to go
 
-| Path | What it holds |
-|---|---|
-| `src/` | The packages above. In the core, `JsonRpc`, `Sse`, `Http`, `OAuth` and `Jose` are the base layer and hold no protocol types. |
-| `docs/` | Notes on [HTTP limits](docs/http-limits.md), the [HTTP client](docs/http-client.md), [tool schemas](docs/tool-schemas.md), [stores](docs/stores.md), [adapters](docs/adapters.md) and the pages linked above |
-| `samples/` | Small programs for each way of using the library, with tests ([samples/README.md](samples/README.md)) |
-| `tests/` | Unit tests, the sample tests and the NativeAOT smoke programs |
-| `templates/` | The `dotnet new` template pack |
-| `conformance/`, `interop/`, `bench/`, `fuzz/` | Runners for the protocol's conformance suite, an interop matrix against other SDKs and servers, benchmarks and fuzz targets |
-| `tools/` | `aot-check.sh`: publishes core, a stdio server, an HTTP server and the CLI with NativeAOT and runs them |
-
-## Build
-
-```sh
-dotnet build -c Release
-dotnet test -c Release
-tools/aot-check.sh        # NativeAOT publishes; needs a native toolchain (clang or gcc)
-```
-
-Build output goes to `artifacts/` (ignored). Set `ArtifactsPath` to put it elsewhere. See [CHANGELOG.md](CHANGELOG.md).
+- **Coming from the official C# SDK:** [the task map](docs/coming-from-the-official-sdk.md).
+- **Transports:** [stdio and streams](docs/stdio.md), [the HTTP client](docs/http-client.md), [HTTP limits](docs/http-limits.md).
+- **Authorization:** [resource server](docs/resource-server.md), [OAuth client](docs/oauth-client.md), [authorization server](docs/authorization-server.md), [stores](docs/stores.md).
+- **Servers:** [tool schemas](docs/tool-schemas.md), [multi-round-trip handlers](docs/multi-round-trip.md), [extensions](docs/extensions.md), [adapters](docs/adapters.md).
+- **Evidence:** [conformance results](conformance/README.md), [interop harness](interop/README.md), [benchmarks](bench/README.md).
+- **Building from source:** [docs/building.md](docs/building.md).
+- **What changed:** [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
