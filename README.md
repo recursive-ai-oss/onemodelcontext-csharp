@@ -1,5 +1,7 @@
 # OneModelContext: a .NET SDK for the Model Context Protocol®
 
+[Website](https://recursiveai.org/onemodelcontext/) · [Docs](https://recursiveai.org/onemodelcontext/docs/) · [Cookbook](https://recursiveai.org/onemodelcontext/cookbook/)
+
 **Build MCP servers and clients in .NET with one API for every published protocol
 revision (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25 and the stateless
 2026-07-28), in a core package that depends on nothing beyond .NET and runs
